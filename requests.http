@@ -1,0 +1,37 @@
+@baseUrl = http://localhost:5161
+
+### 1. Listar categorías públicas
+GET {{baseUrl}}/api/categorias
+
+### 2. Listar productos activos con filtro opcional
+GET {{baseUrl}}/api/productos?categoriaId=1&nombre=barro
+
+### 3. Iniciar sesión como Cliente
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "correo": "cliente@artesanal.mx",
+  "password": "Cliente123!"
+}
+
+### 4. Iniciar sesión como Vendedor
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "correo": "vendedor@artesanal.mx",
+  "password": "Vendedor123!"
+}
+
+### 5. Crear pedido (reemplaza <TOKEN_CLIENTE>)
+POST {{baseUrl}}/api/pedidos
+Authorization: Bearer <TOKEN_CLIENTE>
+Content-Type: application/json
+
+{
+  "direccionEnvio": "Av. Revolución 1020, Zona Centro, Tijuana, B.C.",
+  "items": [
+    { "idProducto": 1, "cantidad": 1 }
+  ]
+}
