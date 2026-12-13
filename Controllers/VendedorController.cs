@@ -39,7 +39,32 @@ public class VendedorController : ControllerBase
     [HttpGet("mis-productos")]
     public async Task<IActionResult> GetMyProducts()
     {
-        var items = await _productRepo.GetActiveProductsAsync(null, null, GetCurrentUserId());
+        int? vendedorFiltro = User.IsInRole("Administrador") ? null : GetCurrentUserId();
+        var items = await _productRepo.GetActiveProductsAsync(null, null, vendedorFiltro);
         return Ok(GeneralResponse<List<ProductDto>>.Ok(items, "Catálogo del vendedor recuperado."));
+    }
+
+    [HttpGet("pedidos")]
+    public async Task<IActionResult> GetVendorOrders()
+    {
+        int? vendedorFiltro = User.IsInRole("Administrador") ? null : GetCurrentUserId();
+        var orders = await _orderRepo.GetVendorOrdersAsync(vendedorFiltro);
+        return Ok(GeneralResponse<List<VendorOrderSummaryDto>>.Ok(orders, "Pedidos del taller recuperados."));
+    }
+
+    [HttpPatch("pedidos/{idPedido:int}/estado-envio")]
+    public async Task<IActionResult> UpdateShippingStatus(
+        [FromRoute] int idPedido, [FromBody] UpdateShippingStatusRequest request)
+    {
+        var (statusCode, message) = await _orderRepo.UpdateShippingStatusAsync(
+            idPedido, request.EstadoEnvio, GetCurrentUserId(), User.IsInRole("Administrador"));
+
+        return statusCode switch
+        {
+            200 => Ok(GeneralResponse<object>.Ok(new { idPedido, estadoEnvio = request.EstadoEnvio }, message)),
+            403 => StatusCode(StatusCodes.Status403Forbidden, GeneralResponse<object>.Fail(message)),
+            404 => NotFound(GeneralResponse<object>.Fail(message)),
+            _ => BadRequest(GeneralResponse<object>.Fail(message))
+        };
     }
 }

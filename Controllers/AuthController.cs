@@ -32,7 +32,9 @@ public class AuthController : ControllerBase
             request.Nombre.Trim(),
             request.Correo.Trim().ToLowerInvariant(),
             hash,
-            rol);
+            rol,
+            request.DescripcionTaller,
+            request.Ciudad);
 
         if (!ok || user is null)
             return BadRequest(GeneralResponse<object>.Fail(message));

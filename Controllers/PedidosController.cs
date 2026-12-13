@@ -9,7 +9,7 @@ namespace ArtesanalMarketplace.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Cliente")]
+[Authorize(Roles = "Cliente,Administrador")]
 public class PedidosController : ControllerBase
 {
     private readonly OrderRepository _repo;
@@ -38,11 +38,21 @@ public class PedidosController : ControllerBase
         var idCliente = GetCurrentUserId();
         var geo = await _geoService.ValidateAddressAsync(request.DireccionEnvio, ct);
 
-        var (statusCode, message, idPedido, total, estado) = await _repo.CreateOrderAsync(
+        var cupon = request.Cupon?.Trim().ToUpperInvariant();
+        var porcentajeDescuento = cupon switch
+        {
+            "ARTESANO10" => 10m,
+            "BIENVENIDO15" => 15m,
+            _ => 0m
+        };
+
+        var (statusCode, message, idPedido, total, descuento, estado) = await _repo.CreateOrderAsync(
             idCliente,
             geo.NormalizedAddress,
             geo.Latitud,
             geo.Longitud,
+            request.MetodoPagoResumen,
+            porcentajeDescuento,
             request.Items);
 
         if (statusCode != 201)
@@ -60,6 +70,7 @@ public class PedidosController : ControllerBase
             IdPedido = idPedido,
             Estado = estado,
             Total = total,
+            DescuentoAplicado = descuento,
             DireccionNormalizada = geo.NormalizedAddress,
             Latitud = geo.Latitud,
             Longitud = geo.Longitud,

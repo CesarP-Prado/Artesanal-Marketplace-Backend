@@ -6,7 +6,7 @@ using Microsoft.Data.SqlClient;
 namespace ArtesanalMarketplace.Api.Database;
 
 /// <summary>
-/// Acceso a datos transaccional para pedidos, webhooks de pago y reportes de ventas.
+/// Acceso a datos transaccional para pedidos, webhooks de pago, envíos y reportes de ventas.
 /// </summary>
 public class OrderRepository
 {
@@ -18,8 +18,14 @@ public class OrderRepository
         _factory = factory;
     }
 
-    public async Task<(int StatusCode, string Message, int IdPedido, decimal Total, string Estado)> CreateOrderAsync(
-        int idCliente, string direccionEnvio, decimal? latitud, decimal? longitud, List<OrderItemRequest> items)
+    public async Task<(int StatusCode, string Message, int IdPedido, decimal Total, decimal DescuentoAplicado, string Estado)> CreateOrderAsync(
+        int idCliente,
+        string direccionEnvio,
+        decimal? latitud,
+        decimal? longitud,
+        string? metodoPagoResumen,
+        decimal porcentajeDescuento,
+        List<OrderItemRequest> items)
     {
         var itemsJson = JsonSerializer.Serialize(items, JsonOpts);
 
@@ -32,23 +38,26 @@ public class OrderRepository
         cmd.Parameters.AddWithValue("@DireccionEnvio", direccionEnvio);
         cmd.Parameters.AddWithValue("@Latitud", latitud.HasValue ? latitud.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("@Longitud", longitud.HasValue ? longitud.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("@MetodoPagoResumen", string.IsNullOrWhiteSpace(metodoPagoResumen) ? DBNull.Value : metodoPagoResumen);
+        cmd.Parameters.AddWithValue("@PorcentajeDescuento", porcentajeDescuento);
         cmd.Parameters.AddWithValue("@ItemsJson", itemsJson);
 
         await conn.OpenAsync();
         await using var reader = await cmd.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
-            return (500, "No se recibió respuesta al crear el pedido.", 0, 0m, string.Empty);
+            return (500, "No se recibió respuesta al crear el pedido.", 0, 0m, 0m, string.Empty);
 
         var statusCode = Convert.ToInt32(reader["StatusCode"]);
         var msg = reader["Message"].ToString() ?? string.Empty;
         if (statusCode != 201)
-            return (statusCode, msg, 0, 0m, string.Empty);
+            return (statusCode, msg, 0, 0m, 0m, string.Empty);
 
         return (
             201,
             msg,
             Convert.ToInt32(reader["IdPedido"]),
             Convert.ToDecimal(reader["Total"]),
+            Convert.ToDecimal(reader["DescuentoAplicado"]),
             reader["Estado"].ToString() ?? "Pendiente"
         );
     }
@@ -99,6 +108,25 @@ public class OrderRepository
         );
     }
 
+    public async Task<(int StatusCode, string Message)> UpdateShippingStatusAsync(
+        int idPedido, string estadoEnvio, int idUsuarioSolicitante, bool esAdmin)
+    {
+        await using var conn = _factory.CreateConnection();
+        await using var cmd = new SqlCommand("dbo.sp_ActualizarEstadoEnvio", conn)
+        {
+            CommandType = CommandType.StoredProcedure
+        };
+        cmd.Parameters.AddWithValue("@IdPedido", idPedido);
+        cmd.Parameters.AddWithValue("@EstadoEnvio", estadoEnvio);
+        cmd.Parameters.AddWithValue("@IdUsuarioSolicitante", idUsuarioSolicitante);
+        cmd.Parameters.AddWithValue("@EsAdmin", esAdmin);
+
+        await conn.OpenAsync();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        return (Convert.ToInt32(reader["StatusCode"]), reader["Message"].ToString() ?? string.Empty);
+    }
+
     public async Task<List<OrderDto>> GetClientOrdersAsync(int idCliente)
     {
         var ordersMap = new Dictionary<int, OrderDto>();
@@ -125,6 +153,9 @@ public class OrderRepository
                     Longitud = reader["Longitud"] != DBNull.Value ? Convert.ToDecimal(reader["Longitud"]) : null,
                     Fecha = Convert.ToDateTime(reader["Fecha"]),
                     Estado = reader["Estado"].ToString() ?? string.Empty,
+                    EstadoEnvio = reader["EstadoEnvio"].ToString() ?? string.Empty,
+                    MetodoPagoResumen = reader["MetodoPagoResumen"] != DBNull.Value ? reader["MetodoPagoResumen"].ToString() : null,
+                    DescuentoAplicado = Convert.ToDecimal(reader["DescuentoAplicado"]),
                     Total = Convert.ToDecimal(reader["Total"]),
                     ReferenciaPago = reader["ReferenciaPago"] != DBNull.Value ? reader["ReferenciaPago"].ToString() : null,
                     UrlPago = reader["UrlPago"] != DBNull.Value ? reader["UrlPago"].ToString() : null
@@ -137,12 +168,41 @@ public class OrderRepository
                 IdDetalle = Convert.ToInt32(reader["IdDetalle"]),
                 IdProducto = Convert.ToInt32(reader["IdProducto"]),
                 NombreProducto = reader["NombreProducto"].ToString() ?? string.Empty,
+                ImagenUrl = reader["ImagenUrl"] != DBNull.Value ? reader["ImagenUrl"].ToString() : null,
                 Cantidad = Convert.ToInt32(reader["Cantidad"]),
                 PrecioUnitario = Convert.ToDecimal(reader["PrecioUnitario"])
             });
         }
 
         return ordersMap.Values.ToList();
+    }
+
+    public async Task<List<VendorOrderSummaryDto>> GetVendorOrdersAsync(int? idVendedor)
+    {
+        var list = new List<VendorOrderSummaryDto>();
+        await using var conn = _factory.CreateConnection();
+        await using var cmd = new SqlCommand("dbo.sp_ListarOrdenesVendedor", conn)
+        {
+            CommandType = CommandType.StoredProcedure
+        };
+        cmd.Parameters.AddWithValue("@IdVendedor", idVendedor.HasValue ? idVendedor.Value : DBNull.Value);
+
+        await conn.OpenAsync();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            list.Add(new VendorOrderSummaryDto
+            {
+                IdPedido = Convert.ToInt32(reader["IdPedido"]),
+                Cliente = reader["Cliente"].ToString() ?? string.Empty,
+                DireccionEnvio = reader["DireccionEnvio"].ToString() ?? string.Empty,
+                Fecha = Convert.ToDateTime(reader["Fecha"]),
+                Estado = reader["Estado"].ToString() ?? string.Empty,
+                EstadoEnvio = reader["EstadoEnvio"].ToString() ?? string.Empty,
+                Total = Convert.ToDecimal(reader["Total"])
+            });
+        }
+        return list;
     }
 
     public async Task<SalesReportDto> GetVendorSalesReportAsync(int? idVendedor, DateTime? fechaInicio, DateTime? fechaFin)

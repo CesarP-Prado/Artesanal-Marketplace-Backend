@@ -1,51 +1,35 @@
-# Artesanal Marketplace — Backend REST API
+# Artesanal Marketplace — Backend REST API (v2.0)
 
-Backend REST en **ASP.NET Core (`net9.0`)** con persistencia en **SQL Server**, autenticación **JWT**, control de acceso basado en roles (**RBAC**), procedimientos almacenados transaccionales e integraciones externas mediante **`IHttpClientFactory`**.
+Backend REST en **ASP.NET Core (`net9.0`)** con persistencia en **SQL Server 2022**, autenticación **JWT**, control de acceso basado en roles (**RBAC**), procedimientos almacenados transaccionales e integraciones externas mediante **`IHttpClientFactory`**.
 
-## Arquitectura y Módulos
-- **Autenticación (`/api/auth`):** Registro (`POST /register`), inicio de sesión (`POST /login`) y rotación de refresh tokens (`POST /refresh`) con contraseñas PBKDF2-SHA256.
-- **Catálogo y Productos (`/api/categorias`, `/api/productos`):** Consulta pública con filtros por categoría y nombre, detalle por ID, alta/edición y desactivación lógica con validación de propietario (`Vendedor` dueño o `Administrador`).
-- **Pedidos y Pagos (`/api/pedidos`, `/api/pagos`):** Creación atómica de órdenes mediante procedimiento almacenado `sp_CrearPedido` (bloqueo `UPDLOCK`, verificación de stock y cálculo de total en servidor), validación geográfica vía **Nominatim/OpenStreetMap** (`IHttpClientFactory`) y recepción de *webhook* firmado con HMAC-SHA256 (`POST /api/pagos/webhook`).
-- **Panel Vendedor y Administración (`/api/vendedor`, `/api/admin`):** Reportes de ventas agregados por vendedor, listado de catálogo propio y gestión administrativa de usuarios por rol.
-- **Formato uniforme:** Todos los endpoints responden con el envoltorio `GeneralResponse<T>` (`success`, `message`, `data`).
+## Módulos y Endpoints principales
+- **Autenticación (`/api/auth`):** `POST /register`, `POST /login`, `POST /refresh` (PBKDF2-SHA256 + rotación de refresh tokens).
+- **Catálogo, Galería, Reseñas y Q&A (`/api/categorias`, `/api/productos`):**
+  - `GET /api/productos?categoriaId=&nombre=&orden=` (ordenamiento por precio y calificación).
+  - `GET /api/productos/{id}` (ficha completa con galería `ProductoImagenes`, `Resenas` y `PreguntasProducto`).
+  - `POST/PUT/DELETE /api/productos` (`Vendedor` dueño o `Administrador`).
+  - `POST /api/productos/{id}/resenas`, `POST /api/productos/{id}/preguntas`, `POST /api/productos/preguntas/{idPregunta}/responder`.
+- **Tiendas Públicas, Favoritos y Cuenta (`/api/tiendas`, `/api/favoritos`, `/api/cuenta`):**
+  - `GET /api/tiendas/{idVendedor}` (perfil público del taller artesanal y reputación).
+  - `GET/POST/DELETE /api/favoritos` (lista de deseos).
+  - `GET/POST/DELETE /api/cuenta/direcciones` y `/api/cuenta/tarjetas` (direcciones geolocalizadas y tarjetas enmascaradas).
+- **Pedidos, Pagos y Reportes (`/api/pedidos`, `/api/pagos`, `/api/vendedor`, `/api/admin`):**
+  - `POST /api/pedidos` (descuento transaccional ACID vía `sp_CrearPedido`, validación geográfica con **Nominatim/OpenStreetMap** vía `IHttpClientFactory`, soporte para cupones `ARTESANO10` / `BIENVENIDO15`).
+  - `POST /api/pagos/webhook` (validación `X-Webhook-Signature` HMAC-SHA256) y `POST /api/pagos/simular-checkout`.
+  - `GET /api/vendedor/ventas`, `GET /api/vendedor/pedidos`, `PATCH /api/vendedor/pedidos/{idPedido}/estado-envio` y `GET /api/admin/usuarios`.
 
 ## Cómo ejecutar el proyecto
+1. Levantar SQL Server 2022:
+   ```bash
+   docker compose up -d
+   ```
+2. Ejecutar los scripts `DatabaseScripts/01_esquema_inicial.sql` y `DatabaseScripts/02_stored_procedures.sql`.
+3. Compilar y ejecutar:
+   ```bash
+   dotnet build
+   dotnet run
+   ```
+4. Abrir Swagger UI en `http://localhost:5161/swagger`.
 
-### Requisitos
-- [.NET 9 SDK](https://dotnet.microsoft.com/) (o .NET 10 SDK con `RollForward` habilitado en el `.csproj`)
-- **Docker** (recomendado para levantar SQL Server 2022) o una instancia local de **SQL Server**
-
-### 1. Levantar SQL Server y crear la base de datos
-```bash
-docker compose up -d
-```
-
-Ejecuta en orden los scripts ubicados en `DatabaseScripts/`:
-1. `DatabaseScripts/01_esquema_inicial.sql`
-2. `DatabaseScripts/02_stored_procedures.sql`
-
-*(Ejemplo rápido usando el contenedor Docker):*
-```bash
-docker cp DatabaseScripts/01_esquema_inicial.sql artesanal-sqlserver:/tmp/01.sql
-docker cp DatabaseScripts/02_stored_procedures.sql artesanal-sqlserver:/tmp/02.sql
-docker exec artesanal-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "Artesanal2026!" -C -i /tmp/01.sql
-docker exec artesanal-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "Artesanal2026!" -C -i /tmp/02.sql
-```
-
-### 2. Configurar variables locales
-Copia `.env.example` a `.env` si deseas personalizar la cadena de conexión o clave JWT (sin subir `.env` al repositorio).
-
-### 3. Compilar y ejecutar la API
-```bash
-dotnet build
-dotnet run
-```
-
-La API quedará escuchando en `http://localhost:5161` y la documentación interactiva **Swagger UI** estará disponible en:
-- `http://localhost:5161/swagger`
-
-### Cuentas demo precargadas (solo entorno de desarrollo)
-Al arrancar por primera vez con la base vacía, `DatabaseSeeder` crea estas cuentas de prueba:
-- **Cliente:** `cliente@artesanal.mx` / `Cliente123!`
-- **Vendedor:** `vendedor@artesanal.mx` / `Vendedor123!`
-- **Administrador:** `admin@artesanal.mx` / `Admin123!`
+## Integración Continua (GitHub Actions)
+Incluye `.github/workflows/ci.yml` para validar `dotnet restore` y `dotnet build --configuration Release` en cada push a `main`.
